@@ -12,6 +12,10 @@
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 using json = nlohmann::json;
 
 static int integer_field(const json &j, const char *name) {
@@ -76,7 +80,14 @@ static json serialize(const alpha::Result &r) {
     j["shell_log10_half_life_s"] = *r.shell_log10_half_life_s;
   return j;
 }
-static json run_request(const json &j) {
+static json run_request(const json &j, RequestBudget& budget) {
+  std::size_t channel_count=1;
+  if(j.contains("channels")) {
+    const auto& channels=j.at("channels");
+    if(!channels.is_array() || channels.empty()) throw std::invalid_argument("channels must be a nonempty array");
+    channel_count=channels.size();
+    RequestBudget::channels(channel_count);
+  }
   auto p = parse(j);
   const auto model = j.value("potential_model", std::string("external"));
   if (model == "external") {
@@ -93,6 +104,8 @@ for (const char *key : {"deformation", "parent_spin", "channels", "competing_rat
   if (model != "square_well" && model != "woods_saxon")
     throw std::invalid_argument("unknown potential_model");
   validate_numerical_analysis_options(j);
+  reserve_numerical_analyses(j,channel_count,budget);
+  const auto cancelled=[&budget]{return budget.cancelled();};
   alpha::SphericalPotential v;
   v.kind = model == "square_well" ? alpha::PotentialKind::square_well : alpha::PotentialKind::woods_saxon;
   v.nuclear_depth_mev = j.value("nuclear_depth_mev", 100.0);
@@ -102,7 +115,8 @@ for (const char *key : {"deformation", "parent_spin", "channels", "competing_rat
   const auto convention = j.value("centrifugal_convention", std::string("physical"));
   if (convention == "langer_wkb") v.centrifugal = alpha::CentrifugalConvention::langer_wkb;
   else if (convention != "physical") throw std::invalid_argument("unknown centrifugal_convention");
-  auto calculation=alpha::calculate_spherical_model(p, v);
+  auto calculation=alpha::calculate_spherical_model(p, v,cancelled);
+  budget.check();
   json parameters = {{"potential_model", model}, {"centrifugal_convention", convention}, {"parent_z", p.parent_z}, {"parent_a", p.parent_a}, {"q_mev", p.q_mev}, {"l", p.l}, {"radius_fm", p.radius_fm}, {"preformation", p.preformation}, {"assault_hz", p.assault_hz}, {"nuclear_depth_mev", v.nuclear_depth_mev}, {"nuclear_radius_fm", v.nuclear_radius_fm}, {"diffuseness_fm", v.diffuseness_fm}, {"charge_radius_fm", v.charge_radius_fm}};
   parameters["research_model"] = p.research_model;
   if (p.parent_binding_mev) parameters["parent_binding_mev"] = *p.parent_binding_mev;
@@ -111,17 +125,17 @@ for (const char *key : {"deformation", "parent_spin", "channels", "competing_rat
     json channel_input=j;
     if(!channel_input.contains("channels")) channel_input["channels"]=json::array({{{"name","ground"},{"l",p.l}}});
     auto input=alpha::make_spherical_wkb_request(p,v);
-    json out=run_channels(channel_input,input);
+    json out=run_channels(channel_input,input,cancelled,&budget);
     out["schema_version"]=1; out["potential_model"]=model; out["centrifugal_convention"]=convention;
     // Each returned numerical comparison is a spherical reference for the
     // selected channel, not a deformed transmission or a total-width result.
     if(j.contains("numerov") || j.contains("uncertainty")) {
       for (std::size_t i=0;i<out["channels"].size();++i) {
         auto& row=out["channels"][i]; const auto& spec=channel_input["channels"][i];
-        if(row["status"]!="ok" || row["l"].is_null()) continue;
+        if(row["l"].is_null() || row["q_mev"].get<double>()<=0) continue;
         auto channel=input; channel.q_mev=row["q_mev"].get<double>(); channel.potential.l=row["l"].get<int>();
         channel.preformation=spec.value("preformation",input.preformation); channel.assault_hz=spec.value("assault_hz",input.assault_hz);
-        json analysis; append_numerical_analyses(j,channel,analysis); analysis["scope"]="spherical_channel_reference"; row["numerical_analysis"]=analysis;
+        json analysis; append_numerical_analyses(j,channel,analysis,budget); analysis["scope"]="spherical_channel_reference"; budget.retain(analysis.dump().size()); row["numerical_analysis"]=std::move(analysis);
       }
     }
     out["model_parameters"] = parameters;
@@ -137,7 +151,7 @@ for (const char *key : {"deformation", "parent_spin", "channels", "competing_rat
   if (calculation.external_reference) out["external_reference"] = serialize(*calculation.external_reference);
   v.daughter_z=p.parent_z-2; v.reduced_mass_mev=931.49410242*4.0*(p.parent_a-4.0)/p.parent_a; v.l=p.l;
   alpha::SphericalWkbRequest input; input.potential=v; input.q_mev=p.q_mev; input.preformation=p.preformation; input.assault_hz=p.assault_hz;
-  append_numerical_analyses(j,input,out);
+  append_numerical_analyses(j,input,out,budget);
   out["model_parameters"] = parameters;
   return out;
 }
@@ -201,8 +215,15 @@ static void self_test() {
 int main(int argc, char **argv) {
   try {
     if (argc == 2 && std::string(argv[1]) == "--run") {
-      const auto j = json::parse(std::cin);
-      std::cout << run_request(j).dump() << '\n';
+#ifdef _WIN32
+      _setmode(_fileno(stdin), _O_BINARY);
+#endif
+      const auto j = json::parse(RequestBudget::read_input(std::cin));
+      RequestBudget budget;
+      auto output=run_request(j,budget).dump();
+      if(output.size()>RequestBudget::max_result_bytes) throw std::invalid_argument("request budget exceeded: retained results");
+      budget.work(0);
+      std::cout << output << '\n';
       return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "--self-test") {

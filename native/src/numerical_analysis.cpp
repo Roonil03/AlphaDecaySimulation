@@ -4,6 +4,7 @@
 #include "alpha/numerov.hpp"
 #endif
 #include <limits>
+#include <cmath>
 #include <set>
 #include <stdexcept>
 using json=nlohmann::json;
@@ -65,11 +66,35 @@ void validate_numerical_analysis_options(const json& j) {
     }
     if(j.contains("uncertainty")) (void)uncertainty_request(j.at("uncertainty"));
 }
-void append_numerical_analyses(const json& j,const alpha::SphericalWkbRequest& input,json& out) {
+void reserve_numerical_analyses(const json& j,std::size_t count,RequestBudget& budget) {
+#ifdef ALPHA_ENABLE_NUMEROV
+    if(j.contains("numerov")) {
+        const auto o=numerov_options(j.at("numerov"));
+        // Charge all four mesh refinements before entering Rust. Its callback
+        // also polls the shared deadline during propagation.
+        if(std::isfinite(o.step_fm) && o.step_fm>0 && std::isfinite(o.match_radius_fm) && std::isfinite(o.lead_radius_fm) && o.lead_radius_fm>0 && o.match_radius_fm>o.lead_radius_fm) {
+            const double work=std::ceil((o.match_radius_fm-o.lead_radius_fm)/o.step_fm)
+                +std::ceil(2*(o.match_radius_fm-o.lead_radius_fm)/o.step_fm)
+                +std::ceil(4*(o.match_radius_fm-o.lead_radius_fm)/o.step_fm)
+                +std::ceil(4*(2*o.match_radius_fm-o.lead_radius_fm)/o.step_fm);
+            if(!std::isfinite(work) || work>RequestBudget::max_work/count) budget.work(RequestBudget::max_work+1);
+            else budget.work(static_cast<std::size_t>(work)*count);
+        }
+    }
+#endif
+    if(j.contains("uncertainty")) {
+        const auto request=uncertainty_request(j.at("uncertainty"));
+        // count <= 128 and draws <= 1,000,000, so this product cannot overflow.
+        budget.samples(count*request.draws);
+    }
+}
+void append_numerical_analyses(const json& j,const alpha::SphericalWkbRequest& input,json& out,RequestBudget& budget) {
+    const auto cancelled=[&budget]{return budget.cancelled();};
     if(j.contains("numerov")) {
 #ifdef ALPHA_ENABLE_NUMEROV
         const auto o=numerov_options(j.at("numerov"));
-        auto r=alpha::calculate_numerov(input,o);
+        auto r=alpha::calculate_numerov_cancelable(input,o,cancelled);
+        budget.check();
         out["numerov"]={{"status",r.status},{"message",r.message},{"log10_transmission",number(r.log10_transmission)},{"log10_half_life_s",number(r.log10_half_life_s)},{"step_error_decades",number(r.step_error_decades)},{"match_error_decades",number(r.match_error_decades)},{"wkb_difference_decades",number(r.wkb_difference_decades)},{"lead_radius_fm",o.lead_radius_fm},{"centrifugal_convention","physical"},{"wkb_centrifugal_convention",input.potential.centrifugal==alpha::CentrifugalConvention::physical ? "physical" : "langer_wkb"},{"comparison_note",input.potential.centrifugal==alpha::CentrifugalConvention::physical ? "Same physical centrifugal term" : "Different centrifugal terms: Numerov is physical; WKB uses Langer"}};
 #else
         throw std::invalid_argument("Numerov support disabled at build time");
@@ -77,7 +102,8 @@ void append_numerical_analyses(const json& j,const alpha::SphericalWkbRequest& i
     }
     if(j.contains("uncertainty")) {
         auto r=uncertainty_request(j.at("uncertainty")); r.baseline=input;
-        auto x=alpha::sample_spherical_uncertainty(r);
+        auto x=alpha::sample_spherical_uncertainty(r,cancelled);
+        budget.check();
         if(x.status=="invalid") throw std::invalid_argument(x.message);
         out["uncertainty"]={{"status",x.status},{"message",x.message},{"seed",r.seed},{"sample_count",r.draws},{"accepted",x.accepted},{"rejected",x.rejected},{"rejection_fraction",x.rejection_fraction},{"closed",x.closed},{"zero_rate",x.zero_rate},{"invalid",x.invalid},{"numerical_failure",x.numerical_failure},{"unsupported",x.unsupported},{"assumed_independent",x.assumed_independent},{"log10_half_life_p16",number(x.log10_half_life_p16)},{"log10_half_life_p50",number(x.log10_half_life_p50)},{"log10_half_life_p84",number(x.log10_half_life_p84)}};
     }
