@@ -12,6 +12,17 @@ Requires Elixir 1.14+, Erlang and a compiled Go scheduler. Linux also requires `
 
 ## Analysis
 
+Campaign IDs must be nonempty ASCII letters, digits, underscores or hyphens,
+and must be unique ignoring case on every platform. For example, `Po212` and
+`po212` are rejected before scheduling either case, so a manifest is portable
+to case-insensitive Windows volumes. Rename conflicting IDs and use a new
+campaign directory. On resume, each stored result must contain its exact case
+ID and a response; a mismatched or malformed result stops recovery instead of
+being counted as complete. Preserve and investigate that directory before
+starting a corrected campaign. The launcher monitors its child before starting
+work, so replaying an already-completed campaign returns success while actual
+worker failures retain a nonzero exit status.
+
 Create a Python 3.10+ virtual environment, install `pip install -r research/python/requirements.txt`, and run `python research/python/fit.py research/python/data/example-v1.json --core /absolute/alpha-core --output fit.json --plot fit.png`. To prepare a pre-split CSV, run `python research/python/prepare.py input.csv --version DATASET_VERSION --source CITATION --output dataset.json`; its columns are `id,split,log10_half_life_s,parent_z,parent_a,q_mev,l,radius_fm`. The sample is illustrative. Replace it with a versioned, sourced dataset and predeclare calibration/validation membership. The analysis fits only a common preformation factor in (0,1], holding assault frequency at 1e21 Hz, and calls the native core at unit preformation for every case. Validation cases do not affect the fitted factor. `python -m unittest` from `research/python` tests the split and normalization.
 
 Only single spherical channels are accepted for this common-factor fit; channel overrides and deformed calculations are excluded. The resulting JSON preserves the dataset's source and description when supplied and can be loaded in the viewer under “Import Python calibration,” where each case retains its calibration or validation label.

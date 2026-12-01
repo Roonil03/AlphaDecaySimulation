@@ -3,6 +3,18 @@ defmodule Campaign do
   use GenServer
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, restart: :temporary}
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
+  def start_monitored(opts) do
+    # An empty/resumed campaign can finish immediately. Install its monitor
+    # before allowing the first iteration, so DOWN retains the real exit reason.
+    case DynamicSupervisor.start_child(Campaign.Supervisor,
+           {__MODULE__, Keyword.put(opts, :autostart, false)}) do
+      {:ok, pid} ->
+        ref = Process.monitor(pid)
+        GenServer.cast(pid, :run)
+        {:ok, pid, ref}
+      error -> error
+    end
+  end
   def pause(dir), do: File.write!(Path.join(dir, "paused"), "paused\n")
   def resume(dir), do: File.rm(Path.join(dir, "paused"))
 
@@ -14,7 +26,8 @@ defmodule Campaign do
     manifest = Jason.decode!(File.read!(Keyword.fetch!(opts, :manifest)))
     cases = Map.fetch!(manifest, "cases")
     ids = Enum.map(cases, &Map.fetch!(&1, "id"))
-    if Enum.any?(ids, &(not is_binary(&1) or not Regex.match?(~r/\A[a-zA-Z0-9_-]+\z/, &1))) or length(ids) != length(Enum.uniq(ids)), do: raise("IDs must be unique safe strings")
+    if Enum.any?(ids, &(not is_binary(&1) or not Regex.match?(~r/\A[a-zA-Z0-9_-]+\z/, &1))), do: raise("IDs must be unique safe strings")
+    if length(ids) != length(Enum.uniq_by(ids, &String.downcase/1)), do: raise("IDs must be unique ignoring ASCII case")
     snapshot = Path.join(dir, "manifest.json")
     canonical = Jason.encode!(manifest)
     if File.exists?(snapshot) and File.read!(snapshot) != canonical, do: raise("campaign manifest changed")
@@ -22,13 +35,20 @@ defmodule Campaign do
     workers = Keyword.get(opts, :workers, 1)
     if workers < 1, do: raise("workers must be positive")
     recover_history(dir, ids)
-    send(self(), :next)
-    {:ok, %{dir: dir, cases: cases, scheduler: Keyword.fetch!(opts, :scheduler), core: Keyword.fetch!(opts, :core), workers: workers, active: %{}, failure: nil}}
+    running = Keyword.get(opts, :autostart, true)
+    if running, do: send(self(), :next)
+    {:ok, %{dir: dir, cases: cases, scheduler: Keyword.fetch!(opts, :scheduler), core: Keyword.fetch!(opts, :core), workers: workers, active: %{}, failure: nil, running: running}}
   end
+
+  def handle_cast(:run, %{running: false} = state) do
+    send(self(), :next)
+    {:noreply, %{state | running: true}}
+  end
+  def handle_cast(:run, state), do: {:noreply, state}
 
   def handle_info(:next, state) do
     active_ids = Enum.map(state.active, fn {_, c} -> c["id"] end)
-    pending = Enum.reject(state.cases, fn c -> File.exists?(result_path(state.dir, c["id"])) or c["id"] in active_ids end)
+    pending = Enum.reject(state.cases, fn c -> committed_result?(state.dir, c["id"]) or c["id"] in active_ids end)
     cond do
       state.failure && map_size(state.active) == 0 -> {:stop, state.failure, state}
       state.failure -> {:noreply, state}
@@ -78,6 +98,8 @@ defmodule Campaign do
     send(self(), :next); {:noreply, %{state | active: active}}
   end
   defp recover_history(dir, ids) do
+    # Validate all stored identities before appending any recovered successes.
+    completed = Enum.filter(ids, &committed_result?(dir, &1))
     path = Path.join(dir, "events.jsonl")
     content = if File.exists?(path), do: File.read!(path), else: ""
     lines = String.split(content, "\n", trim: true)
@@ -90,7 +112,19 @@ defmodule Campaign do
       if content != "" and not String.ends_with?(content, "\n"), do: atomic_write(path, content <> "\n")
     end
     succeeded = for {:ok, %{"event" => "succeeded", "id" => id}} <- valid, do: id
-    for id <- ids, File.exists?(result_path(dir, id)), id not in succeeded, do: event(dir, %{event: "succeeded", id: id, recovered: true})
+    for id <- completed, id not in succeeded, do: event(dir, %{event: "succeeded", id: id, recovered: true})
+  end
+  defp committed_result?(dir, id) do
+    path = result_path(dir, id)
+    case File.read(path) do
+      {:error, :enoent} -> false
+      {:ok, content} ->
+        case Jason.decode(content) do
+          {:ok, %{"id" => ^id, "response" => _}} -> true
+          _ -> raise("invalid committed result for #{id}: #{path}")
+        end
+      {:error, reason} -> raise File.Error, reason: reason, action: "read", path: path
+    end
   end
   defp result_path(dir, id), do: Path.join([dir, "results", id <> ".json"])
   defp event(dir, value), do: File.write!(Path.join(dir, "events.jsonl"), Jason.encode!(value) <> "\n", [:append, :sync])
