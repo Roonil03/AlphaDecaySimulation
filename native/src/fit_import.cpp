@@ -101,7 +101,9 @@ ImportedFitRequest parse_fit_request(const json &r, const json &fit, const FitCa
     potential.nuclear_radius_fm = result.nuclear_radius;
     potential.diffuseness_fm = result.diffuseness;
     potential.charge_radius_fm = result.charge_radius;
-    alpha::calculate_spherical_model(p, potential);
+    const auto model = alpha::calculate_spherical_model(p, potential, cancelled);
+    if (model.spherical.status == "cancelled")
+      throw std::runtime_error("Fit import cancelled");
   }
   checkpoint(cancelled);
   return result;

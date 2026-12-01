@@ -34,7 +34,7 @@ DeformedWkbResult calculate_deformed_wkb(const SphericalWkbRequest& req, Deforma
   validate(d);
   auto check_cancel=[&](){if(cancelled && cancelled()) throw std::runtime_error("cancelled");};
   check_cancel();
-  if(d.beta2==0&&d.beta4==0) { auto s=calculate_spherical_wkb(req); out.status=s.status; out.message=s.message; out.log10_penetrability=s.log10_penetrability; out.log10_half_life_s=s.log10_half_life_s; out.angular_points=1; return out; }
+  if(d.beta2==0&&d.beta4==0) { auto s=calculate_spherical_wkb(req,cancelled); out.status=s.status; out.message=s.message; out.log10_penetrability=s.log10_penetrability; out.log10_half_life_s=s.log10_half_life_s; out.angular_points=1; return out; }
   // Compare independent multipole truncations at several physically relevant points.
   for(double x: {0.0,0.5,1.0}) for(double r: {req.potential.charge_radius_fm,1.5*req.potential.charge_radius_fm,3*req.potential.charge_radius_fm}) out.coulomb_error_mev=std::max(out.coulomb_error_mev,std::abs(deformed_coulomb(req.potential,d,r,x,24,256)-deformed_coulomb(req.potential,d,r,x,32,512)));
   // Construct independent refinements of multipole order, source quadrature,
@@ -52,7 +52,7 @@ DeformedWkbResult calculate_deformed_wkb(const SphericalWkbRequest& req, Deforma
     std::vector<double> source(nq); std::vector<Row> polys(nq);
     for(int i=0;i<nq;i++){double u=(i+0.5)/nq;source[i]=R*raw(d,u)/norm;for(int k=0;k<=order/2;k++) polys[i][k]=legendre(2*k,u);}
     Table t{dr,order,std::vector<Row>(count+1)};
-    for(int j=0;j<=count;j++){check_cancel();double r=std::max(j*dr,1e-8);for(int i=0;i<nq;i++){double a=source[i], z=std::min(a,r);for(int k=0;k<=order/2;k++){int l=2*k;double v=std::pow(z/r,l+1)*z*z/(l+3);if(a>r) v+=l==2?r*r*std::log(a/r):r*r*(std::pow(a/r,2-l)-1)/(2-l);t.rows[j][k]+=polys[i][k]*v/nq;}}}
+    for(int j=0;j<=count;j++){check_cancel();double r=std::max(j*dr,1e-8);for(int i=0;i<nq;i++){check_cancel();double a=source[i], z=std::min(a,r);for(int k=0;k<=order/2;k++){int l=2*k;double v=std::pow(z/r,l+1)*z*z/(l+3);if(a>r) v+=l==2?r*r*std::log(a/r):r*r*(std::pow(a/r,2-l)-1)/(2-l);t.rows[j][k]+=polys[i][k]*v/nq;}}}
     return t;
   };
   auto coarse=build(24,256,0.02), fine=build(32,512,0.01);
@@ -76,7 +76,8 @@ DeformedWkbResult calculate_deformed_wkb(const SphericalWkbRequest& req, Deforma
     };
     auto oriented=req;
     oriented.potential=p;
-    auto result=calculate_radial_wkb(oriented,f,p.nuclear_radius_fm);
+    auto result=calculate_radial_wkb(oriented,f,p.nuclear_radius_fm,cancelled);
+    if(result.status=="cancelled") throw std::runtime_error("cancelled");
     if(!result.log10_penetrability) throw std::runtime_error("An orientation has no supported barrier: "+result.status);
     double v=*result.log10_penetrability+std::log10(weight);
     if(v>maxlog){sum=std::isfinite(maxlog)?sum*std::pow(10.0,maxlog-v)+1:1; maxlog=v;} else sum+=std::pow(10.0,v-maxlog);

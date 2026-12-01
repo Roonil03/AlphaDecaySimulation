@@ -93,6 +93,21 @@ static void test_limits() {
   throw std::runtime_error("validation ignored cancellation");
 }
 
+static void test_mid_model_cancellation() {
+  for (const char *kind : {"square_well", "woods_saxon"}) {
+    auto fit = fixture();
+    auto &request = fit["cases"][0]["request"];
+    request["potential_model"] = kind;
+    int polls = 0;
+    bool stopped = false;
+    try { parse_fit_request(request, fit, [&] { return ++polls == 5; }); }
+    catch (const std::runtime_error &e) {
+      stopped = std::string(e.what()) == "Fit import cancelled";
+    }
+    require(stopped && polls == 5, "fit cancellation did not stop the radial scan");
+  }
+}
+
 static void finish(FitImportJob &job) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   while (job.running() && std::chrono::steady_clock::now() < deadline) {
@@ -150,6 +165,7 @@ int main(int argc, char **argv) {
     if (argc == 2) { read_fit_import(argv[1]); return 0; }
     test_limits();
     test_background_import();
+    test_mid_model_cancellation();
     test_catalog_after_import();
     json current;
     load_fit_import(fixture(), current);

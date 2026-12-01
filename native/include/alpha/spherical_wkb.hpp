@@ -18,7 +18,7 @@ struct SphericalWkbResult {
 };
 // A single allowed pocket followed by one barrier is required. Log results are
 // retained even when ordinary floating-point probabilities would underflow.
-SphericalWkbResult calculate_spherical_wkb(const SphericalWkbRequest&);
-SphericalWkbResult calculate_radial_wkb(const SphericalWkbRequest&, const std::function<double(double)>&, double discontinuity_fm);
+SphericalWkbResult calculate_spherical_wkb(const SphericalWkbRequest&, const std::function<bool()>& cancelled = {});
+SphericalWkbResult calculate_radial_wkb(const SphericalWkbRequest&, const std::function<double(double)>&, double discontinuity_fm, const std::function<bool()>& cancelled = {});
 }
 

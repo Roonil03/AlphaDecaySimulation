@@ -58,7 +58,8 @@ UncertaintyResult sample_spherical_uncertainty(const UncertaintyRequest& r, cons
         for (int i=0;i<4;++i) for (int j=0;j<=i;++j) d[i]+=L[4*i+j]*z[j];
         auto p=r.baseline; p.q_mev+=d[0]; p.potential.nuclear_depth_mev+=d[1]; p.potential.nuclear_radius_fm+=d[2]; p.potential.diffuseness_fm+=d[3];
         if (p.q_mev<=0) {++out.closed; ++out.rejected; continue;}
-        auto x=calculate_spherical_wkb(p);
+        auto x=calculate_spherical_wkb(p, cancelled);
+        if(x.status=="cancelled") {out.status="cancelled"; out.message="Cancelled"; return out;}
         if(x.status=="ok" && x.log10_half_life_s && std::isfinite(*x.log10_half_life_s)) values.push_back(*x.log10_half_life_s);
         else {++out.rejected; if(x.status=="closed_barrier") ++out.closed; else if(x.status=="zero_preformation") ++out.zero_rate; else if(x.status=="invalid_input") ++out.invalid; else if(x.status=="numerical_error") ++out.numerical_failure; else ++out.unsupported;}
     }

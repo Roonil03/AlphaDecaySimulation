@@ -28,3 +28,14 @@ closed=dict(base,channels=[{'l':0,'excitation_mev':20}])
 for options in (True, [], {'bogus':1}, {'step_fm':None}, {'lead_radius_fm':'five'}):
     r=run(dict(closed,numerov=options))
     assert r.returncode!=0 and not r.stdout and 'error' in json.loads(r.stderr),options
+
+# Mesh refinements share the request budget across selected channels. A single
+# channel fits, while six identical meshes exceed 50 million work units before
+# any propagation starts.
+mesh=dict(lead_radius_fm=5,match_radius_fm=500,step_fm=.0008)
+r=run(dict(base,numerov=mesh,channels=[dict(l=0)])); assert r.returncode==0,r.stderr
+r=run(dict(base,numerov=mesh,channels=[dict(l=0)]*6))
+assert r.returncode!=0 and not r.stdout and json.loads(r.stderr)['error']=='request budget exceeded: numerical work',r.stderr
+
+r=run(dict(base,numerov=dict(lead_radius_fm=-1100,match_radius_fm=-1000,step_fm=.05)))
+assert r.returncode==0 and json.loads(r.stdout)['numerov']['status']=='invalid_input',r.stderr
