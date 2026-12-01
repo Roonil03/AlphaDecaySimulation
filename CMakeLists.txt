@@ -60,6 +60,7 @@ add_test(NAME fit-import COMMAND fit_import_test)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  add_test(NAME fit-roundtrip COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/research/python/fit_roundtrip.py $<TARGET_FILE:AlphaDecay> $<TARGET_FILE:fit_import_test>)
   add_test(NAME cli-contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/native/tests/contract.py $<TARGET_FILE:AlphaDecay>)
   add_test(NAME viewer-contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/native/tests/viewer_contract.py $<TARGET_FILE:AlphaDecay>)
 endif()
@@ -107,6 +108,7 @@ if(ALPHA_ENABLE_NUMEROV)
   add_test(NAME numerov-rust COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${NUMEROV_TARGET_DIR}
     ${CARGO_EXECUTABLE} test --locked --manifest-path ${NUMEROV_MANIFEST})
 endif()
+
 
 
 

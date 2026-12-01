@@ -8,6 +8,12 @@ from pathlib import Path
 ASSAULT_HZ = 1e21  # fixed normalization; only preformation is fitted
 
 
+def validate_request_version(request):
+    version = request.get("schema_version", 1)
+    if type(version) is not int or version != 1:
+        raise ValueError("unsupported case request schema_version; expected integer 1")
+
+
 def load_data(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if (not isinstance(data, dict) or type(data.get("schema_version")) is not int or
@@ -28,12 +34,14 @@ def load_data(path):
             raise ValueError("observed log half-life must be finite")
         if not isinstance(row.get("request"), dict):
             raise ValueError("case request must be an object")
+        validate_request_version(row["request"])
     if not any(row["split"] == "calibration" for row in rows):
         raise ValueError("at least one calibration case required")
     return data
 
 
 def native_prediction(core, request):
+    validate_request_version(request)
     allowed = {"schema_version", "parent_z", "parent_a", "q_mev", "l", "radius_fm",
                "preformation", "assault_hz", "research_model", "parent_binding_mev",
                "potential_model", "centrifugal_convention", "nuclear_depth_mev",
@@ -54,7 +62,13 @@ def native_prediction(core, request):
 
 
 def analyze(data, predict):
-    rows = [dict(row, baseline_log10_half_life_s=predict(row["request"])) for row in data["cases"]]
+    # Check every version before invoking even the first prediction.
+    for row in data["cases"]:
+        validate_request_version(row["request"])
+    rows = []
+    for row in data["cases"]:
+        request = dict(row["request"], schema_version=1)
+        rows.append(dict(row, request=request, baseline_log10_half_life_s=predict(request)))
     residuals = [r["log10_half_life_s"] - r["baseline_log10_half_life_s"]
                  for r in rows if r["split"] == "calibration"]
     # T = T_baseline / preformation; constrain the factor to (0, 1].

@@ -3,6 +3,7 @@
 #include "alpha/deformation.hpp"
 #include "channel_json.hpp"
 #include "fit_import.hpp"
+#include "viewer_request.hpp"
 #include "alpha/spherical_wkb.hpp"
 
 #include "alpha/uncertainty.hpp"
@@ -401,7 +402,7 @@ int viewer(int argc, char **argv) {
     std::optional<double> combined_log_half;
     std::string error;
     char fit_path[1024] = {};
-    json fit_result;
+    FitImportJob fit_import;
     std::mt19937 rng(42);
     std::uniform_real_distribution<float> u(0, 1);
     std::vector<std::array<float, 4>> points;
@@ -417,12 +418,7 @@ int viewer(int argc, char **argv) {
       analysis_cancel->store(true); discard_analysis=true; analysis_result.reset();
 #endif
       auto &x = catalog[selected];
-      request.parent_z = x["z"];
-      request.parent_a = x["a"];
-      request.q_mev = x["q_mev"];
-      request.l = x.value("l", 0);
-      request.parent_binding_mev = x.contains("parent_binding_mev") && !x["parent_binding_mev"].is_null()
-                                       ? std::optional<double>{x["parent_binding_mev"].get<double>()} : std::nullopt;
+      apply_catalog_request(x, request);
       valid = false;
       playing = false;
       elapsed = 0;
@@ -557,34 +553,40 @@ int viewer(int argc, char **argv) {
       }
       ImGui::PushItemWidth(155.0f);
       bool changed = false;
+      fit_import.poll();
       if (ImGui::TreeNode("Import Python calibration")) {
         ImGui::InputText("Fit JSON path", fit_path, sizeof(fit_path));
-        if (ImGui::Button("Load fit")) {
-          try {
-            std::ifstream file(fit_path);
-            if (!file) throw std::runtime_error("Cannot open fit JSON");
-            json candidate = json::parse(file);
-            load_fit_import(std::move(candidate), fit_result);
-            error.clear();
-          } catch (const std::exception &e) { error = e.what(); }
+        if (fit_import.running()) {
+          ImGui::TextUnformatted("Validating fit in background...");
+          if (ImGui::Button("Cancel fit import")) fit_import.cancel();
+        } else if (ImGui::Button("Load fit")) {
+          try { fit_import.start(fit_path); }
+          catch (const std::exception &e) { error = e.what(); }
         }
+        if (!fit_import.error().empty()) ImGui::TextWrapped("%s", fit_import.error().c_str());
+        const auto &fit_result = fit_import.current().fit;
         if (fit_result.is_object()) {
           ImGui::Text("Dataset: %s", fit_result.value("dataset_version", std::string("unknown")).c_str());
           for (const char *key : {"source", "description"})
             if (fit_result.contains(key) && fit_result[key].is_string()) ImGui::TextWrapped("%s: %s", key, fit_result[key].get<std::string>().c_str());
-          for (const auto &row : fit_result["cases"]) {
+          ImGui::BeginChild("Fit cases", ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 9), ImGuiChildFlags_Borders);
+          ImGuiListClipper clipper;
+          clipper.Begin(static_cast<int>(fit_result.at("cases").size()));
+          while (clipper.Step()) for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const auto &row = fit_result.at("cases").at(i);
             const auto label = row.at("id").get<std::string>() + " (" + row.at("split").get<std::string>() + ")";
+            ImGui::PushID(i);
             if (ImGui::Selectable(label.c_str())) {
-              try {
-                const auto imported = parse_fit_request(row.at("request"), fit_result);
-                request = imported.request; potential_model = imported.potential_model;
-                convention = imported.convention; depth = imported.depth;
-                nuclear_radius = imported.nuclear_radius; diffuseness = imported.diffuseness;
-                charge_radius = imported.charge_radius;
-                advanced = false; changed = true; error.clear();
-              } catch (const std::exception &e) { error = e.what(); }
+              const auto &imported = fit_import.current().requests.at(i);
+              request = imported.request; potential_model = imported.potential_model;
+              convention = imported.convention; depth = imported.depth;
+              nuclear_radius = imported.nuclear_radius; diffuseness = imported.diffuseness;
+              charge_radius = imported.charge_radius;
+              advanced = false; changed = true; error.clear();
             }
+            ImGui::PopID();
           }
+          ImGui::EndChild();
         }
         ImGui::TreePop();
       }
@@ -903,6 +905,7 @@ int viewer(int argc, char **argv) {
       }
       glfwSwapBuffers(window);
     }
+    fit_import.cancel();
     channel_cancel->store(true);
 #ifdef ALPHA_ENABLE_NUMEROV
     analysis_cancel->store(true);
