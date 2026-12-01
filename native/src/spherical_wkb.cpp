@@ -52,7 +52,7 @@ double integrate(const std::function<double(double)>& f, double a, double b, dou
     return integrate(f,a,m,fa,fl,fm,left,tol/2,depth-1)+integrate(f,m,b,fm,fr,fb,right,tol/2,depth-1);
 }
 }
-SphericalWkbResult calculate_radial_wkb(const SphericalWkbRequest& req, const std::function<double(double)>& potential, double discontinuity_fm) {
+SphericalWkbResult calculate_radial_wkb(const SphericalWkbRequest& req, const std::function<double(double)>& potential, double discontinuity_fm, const std::function<bool()>& cancelled) {
     const auto& p=req.potential;
     auto fail=[](const char* status, const char* message) { SphericalWkbResult r; r.status=status; r.message=message; return r; };
     const auto finite=[](double x){return std::isfinite(x);};
@@ -68,6 +68,7 @@ SphericalWkbResult calculate_radial_wkb(const SphericalWkbRequest& req, const st
         return fail("invalid_input", "Nuclear depth exceeds the supported maximum of 10000 MeV.");
     if (req.q_mev == 0) return fail("closed_barrier", "Zero decay energy has no finite outer Coulomb turning point.");
     const auto f=[&](double r){
+        if (cancelled && cancelled()) throw std::runtime_error("cancelled");
         const double value=potential(r)-req.q_mev;
         if (!finite(value)) throw std::runtime_error("Potential evaluation is not finite.");
         return value;
@@ -152,10 +153,10 @@ SphericalWkbResult calculate_radial_wkb(const SphericalWkbRequest& req, const st
         if (!finite(*result.log10_penetrability) || (result.log10_half_life_s && !finite(*result.log10_half_life_s)))
             return fail("numerical_error", "Log result is not finite.");
         return result;
-    } catch (const std::exception& e) { return fail("numerical_error", e.what()); }
+    } catch (const std::exception& e) { return fail(std::string(e.what())=="cancelled" ? "cancelled" : "numerical_error", e.what()); }
 }
-SphericalWkbResult calculate_spherical_wkb(const SphericalWkbRequest& req) {
-    return calculate_radial_wkb(req, [&](double r){ return spherical_potential(req.potential,r); }, req.potential.nuclear_radius_fm);
+SphericalWkbResult calculate_spherical_wkb(const SphericalWkbRequest& req, const std::function<bool()>& cancelled) {
+    return calculate_radial_wkb(req, [&](double r){ return spherical_potential(req.potential,r); }, req.potential.nuclear_radius_fm, cancelled);
 }
 }
 

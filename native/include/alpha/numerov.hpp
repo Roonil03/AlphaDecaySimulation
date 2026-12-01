@@ -10,5 +10,6 @@ struct NumerovResult {
     std::string status, message;
     std::optional<double> log10_transmission, log10_half_life_s, step_error_decades, match_error_decades, wkb_difference_decades;
 };
+NumerovResult calculate_numerov_cancelable(const SphericalWkbRequest&, const NumerovOptions&, const std::function<bool()>& cancelled);
 NumerovResult calculate_numerov(const SphericalWkbRequest&, const NumerovOptions&, const std::atomic_bool* cancelled=nullptr);
 }
