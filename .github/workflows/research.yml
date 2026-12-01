@@ -9,19 +9,23 @@ jobs:
         os: [ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable snapshot, 2026-12-01 (no release tag)
+        with:
+          toolchain: stable
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version: '1.22.x'
           cache-dependency-path: research/go/go.mod
-      - uses: erlef/setup-beam@v1
+      - uses: erlef/setup-beam@e6d7c94229049569db56a7ad5a540c051a010af9 # v1.20.4
         with:
           otp-version: '27.3'
           elixir-version: '1.18.4'
+          install-hex: false
+          install-rebar: false
       - name: Linux graphics dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -40,17 +44,25 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: research/go
         run: go build -o ../../scheduler.exe .
-      - name: Install Elixir dependencies
-        working-directory: research/elixir
+      - name: Check bootstrap verification
+        run: python -m unittest discover -s research/tests -p 'test_*.py' -v
+      - name: Install verified Hex and Elixir dependencies
+        shell: pwsh
         run: |
-          mix local.hex --force
+          $archive = Join-Path $env:RUNNER_TEMP 'hex-2.2.1.ez'
+          python research/bootstrap.py hex $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          mix archive.install $archive --force
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location research/elixir
           mix deps.get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Elixir unit tests
         if: runner.os == 'Linux'
         working-directory: research/elixir
         run: mix test
       - name: Install Python analysis dependencies
-        run: python -m pip install -r research/python/requirements.txt
+        run: python -m pip install --require-hashes --only-binary=:all: -r research/python/requirements.txt
       - name: Native pipeline Linux
         if: runner.os == 'Linux'
         shell: bash
@@ -82,7 +94,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python research/tests/bundle_smoke.py --archive research-windows.zip --core $env:ALPHADECAY_CORE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: AlphaDecay-research-${{ runner.os }}
           path: research-${{ runner.os == 'Windows' && 'windows.zip' || 'linux.tar.gz' }}
@@ -90,11 +102,22 @@ jobs:
   proofs:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - name: Install pinned Lean and build proofs
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Check bootstrap verification
+        run: python -m unittest discover -s research/tests -p 'test_*.py' -v
+      - name: Install verified Elan
+        shell: bash
+        run: |
+          python research/bootstrap.py elan "$RUNNER_TEMP/elan.tar.gz"
+          mkdir -p "$RUNNER_TEMP/elan-bootstrap"
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP/elan-bootstrap"
+          "$RUNNER_TEMP/elan-bootstrap/elan-init" -y --default-toolchain none --no-modify-path
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build pinned Lean proofs
         working-directory: research/lean
         run: |
-          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-          "$HOME/.elan/bin/lake" exe cache get
-          "$HOME/.elan/bin/lake" build
+          lake exe cache get
+          lake build
