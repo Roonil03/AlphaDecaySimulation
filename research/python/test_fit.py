@@ -17,6 +17,38 @@ class FitTest(unittest.TestCase):
         self.assertEqual(result["calibration_ids"], ["a"])
         self.assertEqual(result["assault_hz"], 1e21)
         self.assertEqual(result["cases"][1]["predicted_log10_half_life_s"], 3)
+    def test_case_request_versions_rejected_before_any_prediction(self):
+        for version in (2, 0, True, 1.0, "1", None):
+            with self.subTest(version=version):
+                data = {"schema_version": 1, "dataset_version": "v1", "cases": [
+                    {"id": "good", "split": "calibration", "log10_half_life_s": 1, "request": {}},
+                    {"id": "bad", "split": "validation", "log10_half_life_s": 1,
+                     "request": {"schema_version": version}}]}
+                with TemporaryDirectory() as temp:
+                    path = Path(temp) / "data.json"
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "request schema_version"):
+                        load_data(path)
+                with patch("fit.subprocess.run") as invoke:
+                    with self.assertRaisesRegex(ValueError, "request schema_version"):
+                        native_prediction("unused", data["cases"][1]["request"])
+                    invoke.assert_not_called()
+                predictions = []
+                with self.assertRaisesRegex(ValueError, "request schema_version"):
+                    analyze(data, lambda req: predictions.append(req))
+                self.assertEqual(predictions, [])
+
+    def test_saved_request_version_matches_prediction_without_mutating_dataset(self):
+        for request in ({}, {"schema_version": 1}):
+            data = {"dataset_version": "v1", "cases": [
+                {"id": "a", "split": "calibration", "log10_half_life_s": 1, "request": request}]}
+            before = json.loads(json.dumps(data))
+            sent = []
+            result = analyze(data, lambda req: sent.append(dict(req)) or 1)
+            self.assertEqual(result["cases"][0]["request"], sent[0])
+            self.assertEqual(sent[0]["schema_version"], 1)
+            self.assertEqual(data, before)
+
     def test_prepare_preserves_membership_and_source(self):
         with TemporaryDirectory() as temp:
             csv = Path(temp) / "data.csv"
