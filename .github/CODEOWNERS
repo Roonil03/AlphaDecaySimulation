@@ -1,0 +1,8 @@
+# Route executable build inputs and their pins to the repository maintainer.
+# Enforcing approval also requires a protected branch/ruleset configured on GitHub.
+/.github/workflows/ @Roonil03
+/.github/CODEOWNERS @Roonil03
+/research/bootstrap.py @Roonil03
+/research/python/requirements.in @Roonil03
+/research/python/requirements.txt @Roonil03
+/docs/build-inputs.md @Roonil03

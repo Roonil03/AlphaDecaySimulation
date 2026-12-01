@@ -24,4 +24,6 @@ For a code, documentation or other change that does not alter a scientific claim
 
 ## Submit a pull request
 
+Changes to action pins, bootstrap digests and dependency locks require maintainer review. Follow the [build input update procedure](docs/build-inputs.md), including both platform packaging matrices and Lean proofs.
+
 Describe the behavior before and after the change. Link the issue or supporting sources, list the checks you ran, and identify any remaining limitations. Include representative inputs and outputs when they help a reviewer reproduce the result. Follow the [security reporting instructions](SECURITY.md) for vulnerabilities. Keep secrets and vulnerability details out of public issues and pull requests.

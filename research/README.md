@@ -23,13 +23,17 @@ worker failures retain a nonzero exit status.
 
 ## Analysis
 
-Create a Python 3.10+ virtual environment, install `pip install -r research/python/requirements.txt`, and run `python research/python/fit.py research/python/data/example-v1.json --core /absolute/alpha-core --output fit.json --plot fit.png`. To prepare a pre-split CSV, run `python research/python/prepare.py input.csv --version DATASET_VERSION --source CITATION --output dataset.json`; its columns are `id,split,log10_half_life_s,parent_z,parent_a,q_mev,l,radius_fm`. The sample is illustrative. Replace it with a versioned, sourced dataset and predeclare calibration/validation membership. The analysis fits only a common preformation factor in (0,1], holding assault frequency at 1e21 Hz, and calls the native core at unit preformation for every case. Validation cases do not affect the fitted factor. `python -m unittest` from `research/python` tests the split and normalization.
+Create a Python 3.12 virtual environment, install `python -m pip install --require-hashes --only-binary=:all: -r research/python/requirements.txt`, and run `python research/python/fit.py research/python/data/example-v1.json --core /absolute/alpha-core --output fit.json --plot fit.png`. To prepare a pre-split CSV, run `python research/python/prepare.py input.csv --version DATASET_VERSION --source CITATION --output dataset.json`; its columns are `id,split,log10_half_life_s,parent_z,parent_a,q_mev,l,radius_fm`. The sample is illustrative. Replace it with a versioned, sourced dataset and predeclare calibration/validation membership. The analysis fits only a common preformation factor in (0,1], holding assault frequency at 1e21 Hz, and calls the native core at unit preformation for every case. Validation cases do not affect the fitted factor. `python -m unittest` from `research/python` tests the split and normalization.
 
 Only single spherical channels are accepted for this common-factor fit; channel overrides and deformed calculations are excluded. The resulting JSON preserves the dataset's source and description when supplied and can be loaded in the viewer under “Import Python calibration,” where each case retains its calibration or validation label.
 
 ## Proofs and design
 
 In `research/lean`, `lake exe cache get && lake build` uses the pinned Lean/mathlib versions. Proofs concern mathematical conditions, not the accuracy of floating-point calculations or nuclear-model assumptions. The Astro language sketch and separate runnable campaign are described in `astro/README.md`.
+
+The workflows pin actions and verify Hex/Elan archives before installation.
+See [reviewed build inputs](../docs/build-inputs.md) for trusted digest sources,
+the Python lock update procedure, and required review and validation.
 
 
 
