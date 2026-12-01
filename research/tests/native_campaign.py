@@ -11,13 +11,13 @@ ROOT = Path(__file__).resolve().parents[2]
 ELIXIR = ROOT / 'research' / 'elixir'
 
 
-def launch_args(directory, manifest, scheduler, core):
+def launch_args(directory, manifest, scheduler, core, workers=2):
     if os.name == 'nt':
         return ['powershell', '-NoProfile', '-File', str(ELIXIR / 'campaign.ps1'),
                 '-CampaignDir', str(directory), '-Manifest', str(manifest),
-                '-Scheduler', str(scheduler), '-Core', str(core), '-Workers', '2']
+                '-Scheduler', str(scheduler), '-Core', str(core), '-Workers', str(workers)]
     return ['sh', str(ELIXIR / 'campaign.sh'), str(directory), str(manifest),
-            str(scheduler), str(core), '2']
+            str(scheduler), str(core), str(workers)]
 
 
 def windows_active_child_lifecycle(base, scheduler):
@@ -138,14 +138,43 @@ def main():
             results = [json.loads(p.read_text()) for p in (directory / 'results').glob('*.json')]
             assert {r['id'] for r in results} == {'po212', 'po210'}
             assert all(r['response']['schema_version'] == 1 for r in results)
-            replay = subprocess.run(command, cwd=ELIXIR, capture_output=True, text=True, timeout=120)
-            assert replay.returncode == 0, replay.stdout + replay.stderr
+            for _ in range(5):
+                replay = subprocess.run(command, cwd=ELIXIR, capture_output=True, text=True, timeout=120)
+                assert replay.returncode == 0, replay.stdout + replay.stderr
             events = [json.loads(line) for line in (directory / 'events.jsonl').read_text().splitlines()]
             assert len([e for e in events if e['event'] == 'succeeded']) == 2
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait()
+
+        # IDs must remain distinct on a case-insensitive volume; reject before
+        # scheduling either request rather than silently sharing their files.
+        collision = base / 'collision.json'
+        cases = json.loads(source.read_text())['cases']
+        cases[0]['id'], cases[1]['id'] = 'Po212', 'po212'
+        collision.write_text(json.dumps({'cases': cases}))
+        collision_dir = base / 'collision'
+        rejected_ids = subprocess.run(
+            launch_args(collision_dir, collision, args.scheduler, args.core, workers=1),
+            cwd=ELIXIR, capture_output=True, text=True, timeout=120)
+        assert rejected_ids.returncode != 0, 'case-colliding IDs were accepted'
+        assert 'IDs must be unique ignoring ASCII case' in rejected_ids.stdout + rejected_ids.stderr
+        assert not list((collision_dir / 'results').glob('*.json'))
+        assert not list((collision_dir / 'attempts').glob('*'))
+        assert not (collision_dir / 'events.jsonl').exists(), 'a colliding case was scheduled'
+
+        # Recovery may only claim success for the ID stored in its result.
+        mismatch_dir = base / 'mismatch'
+        (mismatch_dir / 'results').mkdir(parents=True)
+        (mismatch_dir / 'results' / 'po212.json').write_text(
+            json.dumps({'id': 'other', 'response': {'schema_version': 1}}))
+        mismatch = subprocess.run(launch_args(mismatch_dir, source, args.scheduler, args.core),
+                                  cwd=ELIXIR, capture_output=True, text=True, timeout=120)
+        assert mismatch.returncode != 0, 'mismatched stored ID was accepted'
+        assert 'invalid committed result for po212' in mismatch.stdout + mismatch.stderr
+        assert not (mismatch_dir / 'events.jsonl').exists(), 'invalid recovery was journaled'
+        assert not list((mismatch_dir / 'attempts').glob('*'))
 
         bad = base / 'bad.json'
         bad.write_text(json.dumps({'cases': [{'id': 'bad', 'request': {'schema_version': 1}}]}))
