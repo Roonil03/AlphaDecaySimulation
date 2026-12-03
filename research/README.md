@@ -32,7 +32,7 @@ Only single spherical channels are accepted for this common-factor fit; channel 
 In `research/lean`, `lake exe cache get && lake build` uses the pinned Lean/mathlib versions. Proofs concern mathematical conditions, not the accuracy of floating-point calculations or nuclear-model assumptions. The Astro language sketch and separate runnable campaign are described in `astro/README.md`.
 
 The workflows pin actions and verify Hex/Elan archives before installation.
-See [reviewed build inputs](../docs/build-inputs.md) for trusted digest sources,
+See [reviewed build inputs for v1.0.0](https://github.com/Roonil03/AlphaDecaySimulation/blob/v1.0.0/docs/build-inputs.md) for trusted digest sources,
 the Python lock update procedure, and required review and validation.
 
 
